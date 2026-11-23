@@ -50,7 +50,13 @@ python publish.py <path>     # Windows
 ```sh
 ./publish.py ls                # list all published artifact URLs
 ./publish.py rm <slug>         # delete one artifact (slug = the path segment after /a/)
+./publish.py catalog           # rebuild the root catalog page manually
 ```
+
+The root endpoint (`<ENDPOINT>` with no path) serves an auto-maintained
+catalog of all published artifacts — titles, dates, sizes — rebuilt on every
+publish and rm. Point humans there to browse everything; expired artifacts
+drop off automatically on the next rebuild.
 
 ## Hard rules
 

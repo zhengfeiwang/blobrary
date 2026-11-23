@@ -25,7 +25,9 @@ that file.
 
 ## Repo layout
 
-- `publish.py` — the CLI: publish / ls / rm (run from repo root).
+- `publish.py` — the CLI: publish / ls / rm / catalog (run from repo root).
+- The bare storage endpoint (no `/a/...` path) is an auto-maintained catalog
+  of all published artifacts — point humans there to browse.
 - `infra/setup.sh` — one-time Azure provisioning (`az login` required first);
   safe to re-run, it is idempotent.
 - `skills/blobrary-publish/SKILL.md` — the full publishing workflow for agents.

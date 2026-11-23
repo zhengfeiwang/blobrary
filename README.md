@@ -64,7 +64,13 @@ clone root, runs `az login`, and `publish.py` works immediately.
 ./publish.py plot.pdf        # any other file is served directly
 ./publish.py ls              # list published artifacts
 ./publish.py rm 1a2b3c4d5e   # delete one
+./publish.py catalog         # rebuild the root catalog page
 ```
+
+The bare endpoint (`https://<account>.z7.web.core.windows.net/`, no path)
+serves an auto-maintained **catalog** of everything published — title, date,
+size — rebuilt on every publish/rm. It doubles as the homepage of your
+artifacts; expired or deleted entries drop off on the next rebuild.
 
 The printed URL is the whole deliverable — paste it into chat, a ticket, or
 open it on your phone.

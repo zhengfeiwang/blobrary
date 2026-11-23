@@ -5,6 +5,10 @@ Usage:
   ./publish.py <file.html | file.md | file.zip | directory>   print the artifact URL
   ./publish.py ls                                             list published artifacts
   ./publish.py rm <slug>                                      delete an artifact
+  ./publish.py catalog                                        rebuild the root catalog page
+
+The root endpoint serves an auto-maintained catalog of all artifacts;
+it is rebuilt automatically on every publish and rm.
 
 Artifacts are served anonymously from the storage account's static website
 endpoint: anyone who has the URL can view it (public-by-obscurity), and they
@@ -15,6 +19,8 @@ from __future__ import annotations
 
 import html
 import importlib
+import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -122,6 +128,96 @@ def stage_artifact(source: Path, staging: Path) -> str | None:
     return source.name
 
 
+def format_size(n: int) -> str:
+    for unit in ("B", "KB", "MB"):
+        if n < 1024 or unit == "MB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} MB"
+
+
+def blob_listing(config: dict[str, str]) -> list[dict]:
+    out = run([
+        "az", "storage", "blob", "list",
+        "--account-name", config["STORAGE_ACCOUNT"],
+        "--auth-mode", "login",
+        "--container-name", "$web",
+        "--prefix", "a/",
+    ])
+    return json.loads(out or "[]")
+
+
+def artifact_title(config: dict[str, str], slug: str, blobs: list[dict]) -> str:
+    """Best-effort human title: the artifact's <title>, else its file name, else the slug."""
+    index_name = f"a/{slug}/index.html"
+    names = {b["name"] for b in blobs}
+    if index_name not in names:
+        files = [n for n in names if n.startswith(f"a/{slug}/")]
+        return Path(files[0]).name if files else slug
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "index.html"
+        result = subprocess.run([
+            "az", "storage", "blob", "download",
+            "--account-name", config["STORAGE_ACCOUNT"],
+            "--auth-mode", "login",
+            "--container-name", "$web",
+            "--name", index_name,
+            "--file", str(dest),
+        ], capture_output=True, text=True)
+        if result.returncode == 0 and dest.exists():
+            match = re.search(r"<title>(.*?)</title>", dest.read_text(errors="ignore"), re.I | re.S)
+            if match and match.group(1).strip():
+                return html.unescape(match.group(1).strip())
+    return slug
+
+
+def rebuild_catalog(config: dict[str, str]) -> None:
+    """Regenerate the root index.html listing all artifacts, newest first.
+
+    Rebuilt from the live blob listing on every publish/rm, so expired or
+    deleted artifacts drop off automatically.
+    """
+    groups: dict[str, list[dict]] = {}
+    for blob in blob_listing(config):
+        parts = blob["name"].split("/")
+        if len(parts) >= 3 and parts[0] == "a":
+            groups.setdefault(parts[1], []).append(blob)
+    rows = []
+    for slug, items in groups.items():
+        mtime = max(i["properties"]["lastModified"] for i in items)
+        size = sum(i["properties"]["contentLength"] for i in items)
+        rows.append((mtime, artifact_title(config, slug, items), f"{config['ENDPOINT']}a/{slug}/", size))
+    rows.sort(reverse=True)
+    if rows:
+        items_html = "\n".join(
+            f'<li><a href="{url}">{html.escape(title)}</a> '
+            f"<small>{mtime[:10]} &middot; {format_size(size)}</small></li>"
+            for mtime, title, url, size in rows
+        )
+        body = f"<h1>blobrary catalog</h1>\n<ul>\n{items_html}\n</ul>"
+    else:
+        body = "<h1>blobrary catalog</h1>\n<p>No artifacts yet.</p>"
+    with tempfile.TemporaryDirectory() as tmp:
+        page = Path(tmp) / "index.html"
+        page.write_text(render_page("blobrary catalog", body))
+        run([
+            "az", "storage", "blob", "upload",
+            "--account-name", config["STORAGE_ACCOUNT"],
+            "--auth-mode", "login",
+            "--container-name", "$web",
+            "--name", "index.html",
+            "--file", str(page),
+            "--overwrite", "true",
+        ])
+
+
+def rebuild_catalog_safe(config: dict[str, str]) -> None:
+    try:
+        rebuild_catalog(config)
+    except SystemExit as exc:
+        print(f"warning: artifact published, but catalog rebuild failed: {exc}", file=sys.stderr)
+
+
 def publish(source_str: str) -> None:
     source = Path(source_str).expanduser().resolve()
     if not source.exists():
@@ -144,6 +240,7 @@ def publish(source_str: str) -> None:
             "--overwrite", "true",
         ])
     url = f"{config['ENDPOINT']}{target}/" if direct is None else f"{config['ENDPOINT']}{target}/{direct}"
+    rebuild_catalog_safe(config)
     print(url)
 
 
@@ -174,6 +271,7 @@ def rm(slug: str) -> None:
         "--source", "$web",
         "--pattern", f"a/{slug}/*",
     ])
+    rebuild_catalog_safe(config)
     print(f"deleted a/{slug}/")
 
 
@@ -184,6 +282,10 @@ def main(argv: list[str]) -> None:
     cmd, rest = argv[1], argv[2:]
     if cmd == "ls":
         ls()
+    elif cmd == "catalog":
+        config = load_config()
+        rebuild_catalog(config)
+        print(config["ENDPOINT"])
     elif cmd == "rm":
         if not rest:
             sys.exit("usage: publish.py rm <slug>")
