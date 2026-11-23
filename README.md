@@ -44,6 +44,16 @@ az login                                      # you authenticate, the CLI caches
 
 Region defaults to `eastasia` (Hong Kong); override with `LOCATION=<region>`.
 
+### Share one deployment instead of creating a new one
+
+`blobrary.env` is gitignored and machine-specific, so a fresh clone has no
+deployment configured. If a teammate should publish to **your** storage
+account (she signs in with the same Azure account), don't let her run
+`infra/setup.sh` — that provisions a second account. Instead, send her the 3
+lines of your `blobrary.env` (storage account name, resource group, endpoint —
+nothing secret, all visible in artifact URLs anyway); she pastes it into her
+clone root, runs `az login`, and `publish.py` works immediately.
+
 ## Usage
 
 ```sh

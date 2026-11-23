@@ -15,15 +15,19 @@ mini-site, folders become a browsable site with an auto-generated index.
 
 Run from the blobrary repo root (the directory containing `publish.py`).
 
-1. `blobrary.env` must exist in the repo root. If it is missing, the stack is
-   not provisioned for this Azure account — bootstrap it:
-   - Ensure Azure CLI is installed (`az --version`; if missing: macOS
-     `brew install azure-cli`, otherwise see Microsoft docs) and the user is
-     logged in (`az account show`; if not: `az login`).
-   - Run `./infra/setup.sh` and wait for it to finish. It creates one resource
-     group, a storage account with static website hosting, a lifecycle rule
-     (artifacts auto-delete after 30 days), and grants the signed-in user the
-     blob-data role. First run takes ~1 minute.
+1. `blobrary.env` must exist in the repo root. It is gitignored and
+   machine-specific, so a fresh clone does not have it. Two ways to get one:
+   - **Join an existing deployment** (the owner shared their blobrary with
+     you): paste the `blobrary.env` they gave you into the repo root, then
+     `az login` with the owning account. Nothing else to set up — do NOT run
+     `infra/setup.sh`, it would provision a second storage account.
+   - **Bootstrap your own deployment**: ensure Azure CLI is installed
+     (`az --version`; if missing: macOS `brew install azure-cli`, otherwise
+     see Microsoft docs), log in (`az account show`; if not: `az login`),
+     then run `./infra/setup.sh` and wait for it to finish. It creates one
+     resource group, a storage account with static website hosting, a
+     lifecycle rule (artifacts auto-delete after 30 days), and grants the
+     signed-in user the blob-data role. First run takes ~1 minute.
 2. `python3` must be available (macOS/Linux). On Windows use `py` or `python`.
 
 ## Publishing
