@@ -48,15 +48,17 @@ python publish.py <path>     # Windows
 ## Managing artifacts
 
 ```sh
-./publish.py ls                # list all published artifact URLs
-./publish.py rm <slug>         # delete one artifact (slug = the path segment after /a/)
-./publish.py catalog           # rebuild the root catalog page manually
+./publish.py update <slug|url> <path>   # update an existing artifact in place (keeps the same URL)
+./publish.py --slug <slug|url> <path>   # create or update at a specific slug
+./publish.py ls                         # list all published artifact URLs
+./publish.py rm <slug|url>              # delete one artifact (accepts slug or full URL)
+./publish.py catalog                    # rebuild the root catalog page manually
 ```
 
 The root endpoint (`<ENDPOINT>` with no path) serves an auto-maintained
 catalog of all published artifacts — titles, dates, sizes — rebuilt on every
-publish and rm. Point humans there to browse everything; expired artifacts
-drop off automatically on the next rebuild.
+publish, update, and rm. Point humans there to browse everything; expired
+artifacts drop off automatically on the next rebuild.
 
 ## Hard rules
 

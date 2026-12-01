@@ -57,19 +57,21 @@ clone root, runs `az login`, and `publish.py` works immediately.
 ## Usage
 
 ```sh
-./publish.py report.md       # markdown -> rendered HTML page
-./publish.py page.html       # HTML page as-is
-./publish.py site.zip        # unzipped into a mini-site (auto file index if no index.html)
-./publish.py some/           # whole directory
-./publish.py plot.pdf        # any other file is served directly
-./publish.py ls              # list published artifacts
-./publish.py rm 1a2b3c4d5e   # delete one
-./publish.py catalog         # rebuild the root catalog page
+./publish.py report.md                         # markdown -> rendered HTML page
+./publish.py page.html                         # HTML page as-is
+./publish.py site.zip                          # unzipped into a mini-site (auto file index if no index.html)
+./publish.py some/                             # whole directory
+./publish.py plot.pdf                          # any other file is served directly
+./publish.py update 1a2b3c4d5e report.md       # update an existing artifact in place (also accepts full URL)
+./publish.py --slug weekly-report report.md    # create or update at a specific slug
+./publish.py ls                                # list published artifacts
+./publish.py rm 1a2b3c4d5e                     # delete one (also accepts full URL)
+./publish.py catalog                           # rebuild the root catalog page
 ```
 
 The bare endpoint (`https://<account>.z7.web.core.windows.net/`, no path)
 serves an auto-maintained **catalog** of everything published — title, date,
-size — rebuilt on every publish/rm. It doubles as the homepage of your
+size — rebuilt on every publish/update/rm. It doubles as the homepage of your
 artifacts; expired or deleted entries drop off on the next rebuild.
 
 The printed URL is the whole deliverable — paste it into chat, a ticket, or

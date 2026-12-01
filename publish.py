@@ -2,13 +2,15 @@
 """Publish a human-reviewable artifact to blobrary and print a shareable URL.
 
 Usage:
-  ./publish.py <file.html | file.md | file.zip | directory>   print the artifact URL
+  ./publish.py <file.html | file.md | file.zip | directory>   publish a new artifact
+  ./publish.py --slug <slug|url> <file-or-dir>                create or update at a specific slug
+  ./publish.py update <slug|url> <file-or-dir>                update an existing artifact in place
   ./publish.py ls                                             list published artifacts
-  ./publish.py rm <slug>                                      delete an artifact
+  ./publish.py rm <slug|url>                                  delete an artifact
   ./publish.py catalog                                        rebuild the root catalog page
 
 The root endpoint serves an auto-maintained catalog of all artifacts;
-it is rebuilt automatically on every publish and rm.
+it is rebuilt automatically on every publish, update, and rm.
 
 Artifacts are served anonymously from the storage account's static website
 endpoint: anyone who has the URL can view it (public-by-obscurity), and they
@@ -28,11 +30,12 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent
 CONFIG_FILE = REPO_ROOT / "blobrary.env"
 VENDOR_DIR = REPO_ROOT / ".vendor"
+SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 PAGE_TEMPLATE = """<!doctype html>
 <html lang="en">
@@ -218,18 +221,58 @@ def rebuild_catalog_safe(config: dict[str, str]) -> None:
         print(f"warning: artifact published, but catalog rebuild failed: {exc}", file=sys.stderr)
 
 
-def publish(source_str: str) -> None:
+def parse_slug(raw: str) -> str:
+    """Extract and validate a slug from a bare slug, 'a/<slug>/', or full artifact URL."""
+    path = urlparse(raw).path if "://" in raw else raw
+    parts = [p for p in path.split("/") if p]
+    if len(parts) >= 2 and parts[0] == "a":
+        candidate = parts[1]
+    elif len(parts) == 1:
+        candidate = parts[0]
+    else:
+        sys.exit(f"error: could not extract slug from {raw!r}")
+    if not SLUG_RE.fullmatch(candidate):
+        sys.exit(f"error: invalid slug {candidate!r} (use letters, digits, '-' or '_')")
+    return candidate
+
+
+def blob_names(config: dict[str, str], prefix: str) -> list[str]:
+    out = run([
+        "az", "storage", "blob", "list",
+        "--account-name", config["STORAGE_ACCOUNT"],
+        "--auth-mode", "login",
+        "--container-name", "$web",
+        "--prefix", prefix,
+        "--query", "[].name",
+        "-o", "tsv",
+    ])
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def publish(source_str: str, slug_raw: str | None = None, require_exists: bool = False) -> None:
     source = Path(source_str).expanduser().resolve()
     if not source.exists():
         sys.exit(f"error: {source} does not exist")
     config = load_config()
-    slug = secrets.token_hex(5)  # 10 hex chars, ~1 in a million to guess
+    if slug_raw is not None:
+        slug = parse_slug(slug_raw)
+        existing = blob_names(config, f"a/{slug}/")
+        if require_exists and not existing:
+            sys.exit(f"error: artifact a/{slug}/ does not exist (use --slug {slug} to create it)")
+    else:
+        slug = secrets.token_hex(5)  # 10 hex chars, ~1 in a million to guess
+        existing = []
     with tempfile.TemporaryDirectory() as tmp:
         staging = Path(tmp)
         direct = stage_artifact(source, staging)
         if direct is None and not (staging / "index.html").exists():
             build_index(staging, source.stem)
         target = f"a/{slug}"
+        new_names = {
+            f"{target}/{path.relative_to(staging).as_posix()}"
+            for path in staging.rglob("*")
+            if path.is_file()
+        }
         run([
             "az", "storage", "blob", "upload-batch",
             "--account-name", config["STORAGE_ACCOUNT"],
@@ -239,6 +282,14 @@ def publish(source_str: str) -> None:
             "--destination-path", target,
             "--overwrite", "true",
         ])
+    for stale in sorted(set(existing) - new_names):
+        run([
+            "az", "storage", "blob", "delete",
+            "--account-name", config["STORAGE_ACCOUNT"],
+            "--auth-mode", "login",
+            "--container-name", "$web",
+            "--name", stale,
+        ])
     url = f"{config['ENDPOINT']}{target}/" if direct is None else f"{config['ENDPOINT']}{target}/{direct}"
     rebuild_catalog_safe(config)
     print(url)
@@ -246,23 +297,15 @@ def publish(source_str: str) -> None:
 
 def ls() -> None:
     config = load_config()
-    out = run([
-        "az", "storage", "blob", "list",
-        "--account-name", config["STORAGE_ACCOUNT"],
-        "--auth-mode", "login",
-        "--container-name", "$web",
-        "--prefix", "a/",
-        "--query", "[].name",
-        "-o", "tsv",
-    ])
-    slugs = sorted({line.split("/")[1] for line in out.splitlines() if line.strip()})
+    slugs = sorted({name.split("/")[1] for name in blob_names(config, "a/")})
     for slug in slugs:
         print(f"{config['ENDPOINT']}a/{slug}/")
     if not slugs:
         print("(no artifacts)")
 
 
-def rm(slug: str) -> None:
+def rm(slug_raw: str) -> None:
+    slug = parse_slug(slug_raw)
     config = load_config()
     run([
         "az", "storage", "blob", "delete-batch",
@@ -275,25 +318,59 @@ def rm(slug: str) -> None:
     print(f"deleted a/{slug}/")
 
 
+def parse_publish_args(args: list[str]) -> tuple[str, str | None]:
+    slug: str | None = None
+    positional: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("--slug", "-s"):
+            if i + 1 >= len(args):
+                sys.exit("usage: publish.py [--slug <slug|url>] <file-or-dir>")
+            slug = args[i + 1]
+            i += 2
+        elif arg.startswith("--slug="):
+            slug = arg.split("=", 1)[1]
+            i += 1
+        elif arg.startswith("-s="):
+            slug = arg.split("=", 1)[1]
+            i += 1
+        elif arg.startswith("-"):
+            sys.exit(f"error: unknown option {arg!r}")
+        else:
+            positional.append(arg)
+            i += 1
+    if len(positional) != 1:
+        sys.exit("usage: publish.py [--slug <slug|url>] <file-or-dir>")
+    return positional[0], slug
+
+
 def main(argv: list[str]) -> None:
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         print(__doc__)
         return
     cmd, rest = argv[1], argv[2:]
     if cmd == "ls":
+        if rest:
+            sys.exit("usage: publish.py ls")
         ls()
     elif cmd == "catalog":
+        if rest:
+            sys.exit("usage: publish.py catalog")
         config = load_config()
         rebuild_catalog(config)
         print(config["ENDPOINT"])
     elif cmd == "rm":
-        if not rest:
-            sys.exit("usage: publish.py rm <slug>")
+        if len(rest) != 1:
+            sys.exit("usage: publish.py rm <slug|url>")
         rm(rest[0])
+    elif cmd == "update":
+        if len(rest) != 2:
+            sys.exit("usage: publish.py update <slug|url> <file-or-dir>")
+        publish(rest[1], slug_raw=rest[0], require_exists=True)
     else:
-        if rest:
-            sys.exit("usage: publish.py [ls | rm <slug> | <file-or-dir>]")
-        publish(cmd)
+        source, slug = parse_publish_args(argv[1:])
+        publish(source, slug_raw=slug)
 
 
 if __name__ == "__main__":
